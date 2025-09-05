@@ -1,0 +1,327 @@
+# Damon Allen
+# CIS 261 - Course Project Phase 4
+# Add Basic Security to the Application 
+
+import os
+from datetime import datetime
+
+USERS_FILE = "users.txt"           # stores: user_id|password|authorization
+PAYROLL_FILE = "payroll_data.txt"  # stores: from|to|name|hours|rate|tax_rate
+DELIM = "|"
+DATE_FMT = "%m/%d/%Y"
+VALID_AUTHS = {"Admin", "User"}
+
+class Login:
+    """Simple data class for logged-in user."""
+    def __init__(self, user_id: str, password: str, authorization: str):
+        self.user_id = user_id
+        self.password = password
+        self.authorization = authorization
+
+def ensure_file(path: str) -> None:
+    """Create the file if it doesn't exist (append mode keeps existing data)."""
+    open(path, "a", encoding="utf-8").close()
+
+def validate_date(s: str) -> bool:
+    try:
+        datetime.strptime(s, DATE_FMT)
+        return True
+    except ValueError:
+        return False
+
+def ask_nonempty(prompt: str) -> str:
+    while True:
+        s = input(prompt).strip()
+        if s:
+            return s
+        print("This cannot be empty. Try again.")
+
+def ask_float(prompt: str, min_val: float = 0.0) -> float:
+    while True:
+        s = input(prompt).strip()
+        try:
+            v = float(s)
+            if v < min_val:
+                print(f"Enter a number >= {min_val}.")
+                continue
+            return v
+        except ValueError:
+            print("Invalid number. Try again.")
+
+def ask_date(prompt: str, allow_all: bool = False) -> str:
+    while True:
+        s = input(prompt).strip()
+        if allow_all and s.lower() == "all":
+            return "All"
+        if validate_date(s):
+            return s
+        print("Invalid date. Use mm/dd/yyyy" + (" or 'All'." if allow_all else "."))
+
+def load_users():
+    """Return (users_list, user_ids_list)."""
+    ensure_file(USERS_FILE)
+    users, ids = [], []
+    with open(USERS_FILE, "r", encoding="utf-8") as f:
+        for line in f:
+            parts = [p.strip() for p in line.strip().split(DELIM)]
+            if len(parts) == 3:
+                uid, pwd, auth = parts
+                users.append((uid, pwd, auth))
+                ids.append(uid)
+    return users, ids
+
+def append_user(uid: str, pwd: str, auth: str) -> None:
+    with open(USERS_FILE, "a", encoding="utf-8") as f:
+        f.write(DELIM.join([uid, pwd, auth]) + "\n")
+
+def display_all_users() -> None:
+    """Open users file and display all login records."""
+    users, _ = load_users()
+    if not users:
+        print("\nNo users found.\n")
+        return
+    print("\n=== Current Users ===")
+    for (u, p, a) in users:
+        print(f"User ID: {u} | Password: {p} | Authorization: {a}")
+    print("")
+
+def add_users_until_end() -> None:
+    """
+    Loop to collect users until user types 'End' for User ID.
+    Validates: unique ID and auth in {'Admin', 'User'}.
+    After loop ends, automatically display all users (per rubric).
+    """
+    _, ids = load_users()
+    print("\n=== Add Users (type 'End' to stop) ===")
+    while True:
+        uid = input("User ID: ").strip()
+        if uid.lower() == "end":
+            break
+        if not uid:
+            print("User ID cannot be empty.")
+            continue
+        if uid in ids:
+            print("That User ID already exists.")
+            continue
+        pwd = ask_nonempty("Password: ")
+        auth = input("Authorization ('Admin' or 'User'): ").strip().title()
+        if auth not in VALID_AUTHS:
+            print("Authorization must be 'Admin' or 'User'.")
+            continue
+        append_user(uid, pwd, auth)
+        ids.append(uid)
+        print("User added.\n")
+
+    print("User entry finished.\n")
+    display_all_users()
+
+def write_employee_to_file(from_date: str, to_date: str, name: str,
+                           hours: float, rate: float, tax_rate: float) -> None:
+    ensure_file(PAYROLL_FILE)
+    with open(PAYROLL_FILE, "a", encoding="utf-8") as f:
+        row = DELIM.join([from_date, to_date, name, str(hours), str(rate), str(tax_rate)])
+        f.write(row + "\n")
+
+def parse_payroll_line(line: str):
+    parts = [p.strip() for p in line.strip().split(DELIM)]
+    if len(parts) != 6:
+        return None
+    f, t, n, h, r, tr = parts
+    if not (validate_date(f) and validate_date(t)):
+        return None
+    try:
+        return {
+            "from_date": f, "to_date": t, "name": n,
+            "hours": float(h), "rate": float(r), "tax_rate": float(tr)
+        }
+    except ValueError:
+        return None
+
+def read_all_payroll():
+    ensure_file(PAYROLL_FILE)
+    recs = []
+    with open(PAYROLL_FILE, "r", encoding="utf-8") as f:
+        for line in f:
+            rec = parse_payroll_line(line)
+            if rec:
+                recs.append(rec)
+    return recs
+
+def in_range(rec, from_filter, to_filter):
+    rf = datetime.strptime(rec["from_date"], DATE_FMT)
+    rt = datetime.strptime(rec["to_date"], DATE_FMT)
+    if from_filter:
+        f = datetime.strptime(from_filter, DATE_FMT)
+        if rt < f:
+            return False
+    if to_filter:
+        t = datetime.strptime(to_filter, DATE_FMT)
+        if rf > t:
+            return False
+    return True
+
+def display_report_with_header(login_obj: Login) -> None:
+    """
+    Shows user credentials first (per rubric),
+    then detail lines and totals (filtered or all).
+    """
+    print("\n=== Logged In User ===")
+    print(f"User ID: {login_obj.user_id}")
+    print(f"Password: {login_obj.password}")
+    print(f"Authorization: {login_obj.authorization}\n")
+
+    print("Report Filters (type 'All' to skip):")
+    from_filter = ask_date("From (mm/dd/yyyy) or 'All': ", allow_all=True)
+    to_filter = ask_date("To   (mm/dd/yyyy) or 'All': ", allow_all=True)
+    from_f = None if from_filter.lower() == "all" else from_filter
+    to_f = None if to_filter.lower() == "all" else to_filter
+
+    recs = read_all_payroll()
+    filtered = [r for r in recs if in_range(r, from_f, to_f)]
+    if not filtered:
+        print("\nNo payroll records match.\n")
+        return
+
+    filtered.sort(key=lambda r: (datetime.strptime(r["from_date"], DATE_FMT), r["name"].lower()))
+    print("\n=== Employee Payroll Report ===\n")
+
+    totals = {"employees": 0, "hours": 0.0, "gross": 0.0, "tax": 0.0, "net": 0.0}
+    for r in filtered:
+        hours, rate, tr = r["hours"], r["rate"], r["tax_rate"]
+        gross = hours * rate
+        tax = gross * tr
+        net = gross - tax
+
+        print(f"From: {r['from_date']} | To: {r['to_date']} | Name: {r['name']} | Hours: {hours:.2f} | Rate: ${rate:.2f}")
+        print(f"Gross Pay: ${gross:.2f}  Tax Rate: {tr*100:.1f}%  Income Tax: ${tax:.2f}  Net Pay: ${net:.2f}\n")
+
+        totals["employees"] += 1
+        totals["hours"] += hours
+        totals["gross"] += gross
+        totals["tax"] += tax
+        totals["net"] += net
+
+    print("----- Totals -----")
+    print(f"Employees: {totals['employees']}")
+    print(f"Total Hours: {totals['hours']:.2f}")
+    print(f"Total Gross Pay: ${totals['gross']:.2f}")
+    print(f"Total Income Tax: ${totals['tax']:.2f}")
+    print(f"Total Net Pay: ${totals['net']:.2f}\n")
+
+def login_process() -> Login:
+    """
+    Reads users, asks for ID + password, validates.
+    If invalid → message + exit from caller.
+    Returns a Login object on success.
+    """
+    users, ids = load_users()
+    if not users:
+        print("\nNo users on file. Use the User Admin menu first to add accounts.\n")
+        return None
+
+    print("\n=== Login ===")
+    uid = ask_nonempty("User ID: ")
+    pwd = ask_nonempty("Password: ")
+
+    if uid not in ids:
+        print("User ID not found. Exiting secure app.")
+        return None
+
+    # pull stored credentials
+    stored = None
+    for (u, p, a) in users:
+        if u == uid:
+            stored = (u, p, a)
+            break
+
+    if stored is None:
+        print("User ID not found (unexpected).")
+        return None
+
+    if pwd != stored[1]:
+        print("Incorrect password. Exiting secure app.")
+        return None
+
+    return Login(stored[0], stored[1], stored[2])
+
+def add_employee_flow():
+    print("\n=== Add Employee Payroll Entry ===")
+    f = ask_date("From (mm/dd/yyyy): ")
+    t = ask_date("To   (mm/dd/yyyy): ")
+    name = ask_nonempty("Employee Name: ")
+    hours = ask_float("Hours Worked: ", 0.0)
+    rate = ask_float("Hourly Rate: ", 0.0)
+    tax = ask_float("Income Tax Rate (decimal, e.g., 0.2 for 20%): ", 0.0)
+    write_employee_to_file(f, t, name, hours, rate, tax)
+    print("Entry saved.\n")
+
+def secure_payroll_app():
+    """
+    After login:
+      Admin → can Add + Display
+      User  → can Display only
+    The display always shows the user credentials header first.
+    """
+    login_obj = login_process()
+    if not login_obj:
+        return
+
+    if login_obj.authorization == "Admin":
+        while True:
+            print("=== Secure Payroll (Admin) ===")
+            print("1) Add employee entry")
+            print("2) Display report")
+            print("3) Logout")
+            choice = input("Choose: ").strip()
+            if choice == "1":
+                add_employee_flow()
+            elif choice == "2":
+                display_report_with_header(login_obj)
+            elif choice == "3":
+                print("Logged out.\n")
+                break
+            else:
+                print("Invalid option.\n")
+
+    elif login_obj.authorization == "User":
+        print("Authorization = User (display only).")
+        display_report_with_header(login_obj)
+        print("Logged out.\n")
+    else:
+        print("Unknown authorization code. Contact Admin.")
+
+def user_admin_menu():
+    while True:
+        print("=== User Admin (Part 1) ===")
+        print("1) Add users (until 'End')")
+        print("2) Display all users")
+        print("3) Back")
+        opt = input("Choose: ").strip()
+        if opt == "1":
+            add_users_until_end()
+        elif opt == "2":
+            display_all_users()
+        elif opt == "3":
+            break
+        else:
+            print("Invalid option.\n")
+
+def main():
+    while True:
+        print("=== CIS 261 Phase 4 ===")
+        print("1) User Admin (create/display users)  [Part 1]")
+        print("2) Secure Payroll App (login + auth) [Part 2]")
+        print("3) Exit")
+        ch = input("Choose: ").strip()
+        if ch == "1":
+            user_admin_menu()
+        elif ch == "2":
+            secure_payroll_app()
+        elif ch == "3":
+            print("Goodbye.")
+            break
+        else:
+            print("Invalid option.\n")
+
+if __name__ == "__main__":
+    main()
